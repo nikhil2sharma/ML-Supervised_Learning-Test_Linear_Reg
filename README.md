@@ -1,6 +1,10 @@
 # churn-prediction-api
 
 [![CI](https://github.com/nikhil2sharma/churn-prediction-api/actions/workflows/ci.yml/badge.svg)](https://github.com/nikhil2sharma/churn-prediction-api/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.10%2B-blue)
+![FastAPI](https://img.shields.io/badge/FastAPI-served-009688)
+![ROC AUC](https://img.shields.io/badge/ROC%20AUC-0.823-success)
+![License](https://img.shields.io/badge/license-MIT-green)
 
 An end-to-end churn prediction service: a scikit-learn training pipeline with a
 quality gate, and a FastAPI app that serves the model. Runs locally with `uv` or
@@ -39,11 +43,15 @@ docker run --rm -p 8000:8000 churn-api
 
 ## How it works
 
-```
-make_dataset() ──► train/test split ──► RandomForest ──► quality gate ──► models/
-                                                         (ROC AUC ≥ 0.70)    │
-                                                                             ▼
-                          client ──► POST /predict ──► FastAPI (model loaded at startup)
+```mermaid
+flowchart LR
+  A[make_dataset<br/>synthetic customers] --> B[train/test split] --> C[RandomForest]
+  C --> D{quality gate<br/>ROC AUC ≥ 0.70}
+  D -- pass --> E[(models/<br/>model.joblib + metadata.json)]
+  D -- fail --> X[refuse to save]
+  E --> F[FastAPI<br/>model loaded at startup]
+  G[client] -- POST /predict --> F
+  F -- churn, probability, model_version --> G
 ```
 
 - **Training** (`churn-train`) reports accuracy, ROC AUC and the majority-class
@@ -69,6 +77,14 @@ From a default run of `uv run churn-train` (2,000 synthetic customers, 80/20 spl
 The baseline is reported next to accuracy on purpose: with 72% of customers not
 churning, a model that always predicts "no churn" already scores 72%, so AUC is
 the metric the quality gate checks.
+
+## Design decisions
+
+- **AUC, not accuracy, gates the model.** With 72% non-churners, accuracy hides a useless model; the gate checks ROC AUC and the baseline is printed next to accuracy.
+- **Quality gate in training, not in review.** `churn-train` refuses to save a model below `--min-auc`, so a bad model can't reach the API.
+- **Model metadata travels with the model.** `metadata.json` (version, features, metrics) lets `/predict` return `model_version`, so every prediction is traceable.
+- **Fail soft when the model is missing.** `/health` reports `model_missing` and `/predict` returns `503` instead of crashing the service.
+- **Synthetic data on purpose.** No customer data anywhere; churn is generated from contract type, charges and support calls so the model has a real signal.
 
 ## API
 
